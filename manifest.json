@@ -1,0 +1,9 @@
+{
+  "display_name": "番外扭蛋机",
+  "loading_order": 120,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "author": "Ketchup",
+  "version": "1.0.0"
+}
