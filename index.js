@@ -34,11 +34,7 @@ function card(id){const x=deck.find(t=>t.id===id);if(!x)return;
 const box=el('div',view,'','card detail');el('div',box,[num(x),x.tag,type(x),x.used?'已使用':'未使用'].filter(Boolean).join('　·　'),'badge');el('h2',box,x.title);const p=el('div',box,x.prompt,'prompt');
 const actions=el('div',box,'','row actions');
 btn(actions,'复制指令',async()=>{try{await navigator.clipboard.writeText(x.prompt);say('已复制，使用后记得标记。')}catch{const ta=el('textarea',box,'');ta.value=x.prompt;ta.select();if(document.execCommand('copy')){ta.remove();say('已复制')}else say('请手动复制选中的文字。')}});
-if(!standalone)btn(actions,'填入酒馆',()=>{
-const field=document.getElementById('send_textarea');if(!field||field.disabled||field.readOnly)return say('请先打开可以输入的聊天。');
-if(field.value.includes(x.prompt))return say('这条已在输入框中。');
-if(field.value.trim()&&!confirm('输入框里已有草稿。要保留草稿并在末尾追加此番外吗？'))return;
-field.value+=(field.value?'\n\n':'')+x.prompt;field.dispatchEvent(new Event('input',{bubbles:true}));dlg.close();field.focus();},'primary');
+if(!standalone)fillActions(box,actions,x.prompt);
 btn(actions,x.used?'放回待抽池':'标为已使用',()=>{
 let state=!x.used;if(!save(deck.map(y=>y.id===id?{...y,used:state?Date.now():0}:y)))return;
 bag=[];if(tab!=='draw'){details=false;current=null}render();say(state?'已移入「已使用」，随时可以放回。':'已放回待抽池。')
@@ -92,11 +88,76 @@ $('files').onchange=async e=>{reset();let id=batch,arr=[],files=Array.from(e.tar
 let buf=await f.arrayBuffer(),s;if(ext==='docx')s=await word(buf);else if(['txt','md','json','jsonl'].includes(ext)){try{s=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch{s=new TextDecoder('gb18030').decode(buf)}}else throw Error('不支持此格式，请使用 TXT、MD、DOCX、JSON 或 JSONL。');
 arr.push(...readText(s,ext))}if(batch===id)preview(arr)}catch(e){say('未导入。'+e.message)}};
 $('backup').onclick=()=>{const a=el('a',dlg,'');a.download='番外题库-'+deck.length+'条.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,stories:deck},null,2)],{type:'application/json'}));a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)};
-function open(){if(dlg.open)return;dlg.showModal();render()}
+// Keep the target and selection from the instant the dialog opens.
+const editors='#chat .mes .mes_text textarea.edit_textarea, #chat .mes textarea#curEditTextarea';
+const isMine=e=>e.closest('.mes')?.matches('[is_user="true"]:not([is_system="true"])');
+const editing=()=>[...document.querySelectorAll(editors)].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');
+function chatKey(){
+ try{const c=window.SillyTavern?.getContext?.();return c?JSON.stringify([c.groupId,c.characterId,c.chatId]):''}catch{return ''}
+}
+let target=null;
+function open(preferred){
+ if(dlg.open)return;
+ const all=editing(),e=preferred||all.find(el=>el===document.activeElement)||all[0];
+ const field=e||document.getElementById('send_textarea');
+ target={field,editor:!!e,blocked:!!e&&(!isMine(e)||(!preferred&&all.length>1)),key:chatKey(),row:e?.closest('.mes'),id:e?.closest('.mes')?.getAttribute('mesid'),value:field?.value,start:field?.selectionStart,end:field?.selectionEnd};
+ dlg.showModal();render();dlg.scrollTop=0
+}
+function fillActions(box,actions,prompt){
+ const t=target;if(!t)return;
+ const {field,editor,value,start,end}=t;
+ if(t.blocked){el('p',box,'请先结束其他消息的编辑，或从自己的编辑框上方打开扭蛋机。','sub');return}
+ const selected=editor&&start<end;
+ function apply(mode){
+   const stale=()=>say('编辑目标或文字已变化。请关闭扭蛋机，回到目标消息重新打开。');
+   if(!field?.isConnected||field.disabled||field.readOnly||t.key!==chatKey())return stale();
+   if(editor){
+    if(!editing().includes(field)||field.closest('.mes')!==t.row||t.row.getAttribute('mesid')!==t.id||!isMine(field)||field.value!==value)return stale()
+   }else if(editing().length||field!==document.getElementById('send_textarea'))return stale();
+   let from=0,to=field.value.length,insert=prompt;
+   if(mode==='selection'){from=start;to=end}
+   if(mode==='append'){
+    if(field.value.includes(prompt))return say('这条已在输入框中。');
+    if(!editor&&field.value.trim()&&!confirm('输入框里已有草稿。要保留草稿并在末尾追加此番外吗？'))return;
+    from=to;if(to)insert='\n\n'+prompt;
+   }
+   if(mode==='replace'&&value.trim()&&!deck.some(x=>norm(x.prompt)===norm(value))&&!confirm('将替换正在编辑的整条消息，包括已有文字。确定继续吗？'))return;
+   if(field.value.slice(from,to)===insert)return say('当前已是这条指令。');
+   field.setRangeText(insert,from,to,'end');
+   field.dispatchEvent(new Event('input',{bubbles:true}));dlg.close();field.focus();
+ }
+ if(!editor){btn(actions,'填入酒馆',()=>apply('append'),'primary');return}
+ el('p',box,'正在编辑自己的已发消息。填入后按酒馆的编辑设置保存，不会自动发送或重抽回复。','sub');
+ btn(actions,selected?'替换选中内容':value.trim()?'替换本条':'填入编辑框',()=>apply(selected?'selection':'replace'),'primary');
+ if(value.trim())btn(actions,'追加到末尾',()=>apply('append'));
+}
 load();render();
 if(standalone){$('close').hidden=true;dlg.classList.add('offline');dlg.show()}
-else{$('close').onclick=()=>dlg.close();function mount(){for(let [s,id] of [['#extensionsMenu','extra-gacha'],['#extensions_settings2, #extensions_settings','settings-gacha']]){let p=document.querySelector(s);if(!p||document.getElementById(id))continue;
-let b=document.createElement('div');b.id=id;b.setAttribute('role','button');b.tabIndex=0;b.className=id==='extra-gacha'?'list-group-item flex-container flexGap5':'menu_button menu_button_icon';b.style.cursor='pointer';b.onclick=open;b.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();open()}};el('i',b,'','fa-solid fa-dice');el('span',b,'番外扭蛋机');p.prepend(b)}}
-mount();new MutationObserver(mount).observe(document.body,{childList:true,subtree:true})}
+else{
+ $('close').onclick=()=>dlg.close();
+ dlg.addEventListener('close',()=>{if(!dlg.open)target=null});
+ dlg.addEventListener('keydown',e=>e.stopPropagation());
+ function mount(){
+  for(let [s,id] of [['#extensionsMenu','extra-gacha'],['#extensions_settings2, #extensions_settings','settings-gacha']]){
+   let p=document.querySelector(s);if(!p||document.getElementById(id))continue;
+   let b=document.createElement('div');b.id=id;b.setAttribute('role','button');b.tabIndex=0;b.className=id==='extra-gacha'?'list-group-item flex-container flexGap5':'menu_button menu_button_icon';b.style.cursor='pointer';b.onclick=()=>open();b.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();open()}};el('i',b,'','fa-solid fa-dice');el('span',b,'番外扭蛋机');p.prepend(b)
+  }
+  for(const b of document.querySelectorAll('#chat .st-gacha-edit')){
+   if(!b.nextElementSibling?.matches('textarea.edit_textarea,textarea#curEditTextarea')||!isMine(b))b.remove()
+  }
+  for(const e of document.querySelectorAll(editors)){
+   if(!isMine(e)||e.previousElementSibling?.classList.contains('st-gacha-edit'))continue;
+   const b=document.createElement('button');b.type='button';b.className='st-gacha-edit menu_button menu_button_icon';
+   b.style.cssText='display:flex;align-items:center;gap:6px;width:fit-content;max-width:100%;font:inherit;font-size:14px;line-height:1.5;margin:0 0 6px;padding:5px 10px;cursor:pointer';
+   el('i',b,'','fa-solid fa-dice');el('span',b,'扭番外');
+   b.addEventListener('mousedown',ev=>ev.preventDefault());
+   b.onclick=ev=>{ev.stopPropagation();open(b.nextElementSibling)};e.before(b)
+  }
+ }
+ let queued=false;mount();new MutationObserver(records=>{
+  if(queued||!records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))return;
+  queued=true;requestAnimationFrame(()=>{queued=false;mount()})
+ }).observe(document.body,{childList:true,subtree:true})
+}
 window.addEventListener('storage',e=>{if(e.key===key){load();bag=[];current=null;details=false;reset();render();say('已同步其他页面的变更。')}})
 })();
